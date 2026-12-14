@@ -1,12 +1,22 @@
 from pyspark.sql.functions import *
-from pyspark.sql.types import StructType, StructField, IntegerType, DoubleType
+from pyspark.sql.types import StructType, StructField, IntegerType, DoubleType, StringType
 from pyspark.sql import SparkSession
 from configs import kafka_config
 import os
 
-# Пакет, необхідний для читання Kafka зі Spark
+# Пакет, необхідний для читання Kafka зі Spark.
+# Для Spark 4.x потрібен конектор для Scala 2.13 тієї самої версії, що й ваш Spark
+# (версію покаже команда spark-submit --version). Для Structured Streaming
+# достатньо spark-sql-kafka; пакет spark-streaming-kafka (DStreams) не потрібен.
+SPARK_VERSION = "4.1.2"
 os.environ[
-    'PYSPARK_SUBMIT_ARGS'] = '--packages org.apache.spark:spark-streaming-kafka-0-10_2.12:3.5.1,org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1 pyspark-shell'
+    'PYSPARK_SUBMIT_ARGS'] = f'--packages org.apache.spark:spark-sql-kafka-0-10_2.13:{SPARK_VERSION} pyspark-shell'
+
+# Параметри підключення беремо з configs.py (як у прикладах теми 5), а не прописуємо в коді
+jaas_config = (
+    'org.apache.kafka.common.security.plain.PlainLoginModule required '
+    f'username="{kafka_config["username"]}" password="{kafka_config["password"]}";'
+)
 
 # Створення SparkSession
 spark = (SparkSession.builder
@@ -21,10 +31,9 @@ df = spark \
     .readStream \
     .format("kafka") \
     .option("kafka.bootstrap.servers", kafka_config['bootstrap_servers'][0]) \
-    .option("kafka.security.protocol", "SASL_PLAINTEXT") \
-    .option("kafka.sasl.mechanism", "PLAIN") \
-    .option("kafka.sasl.jaas.config",
-            'org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" password="VawEzo1ikLtrA8Ug8THa";') \
+    .option("kafka.security.protocol", kafka_config['security_protocol']) \
+    .option("kafka.sasl.mechanism", kafka_config['sasl_mechanism']) \
+    .option("kafka.sasl.jaas.config", jaas_config) \
     .option("subscribe", "oleksiy_spark_streaming_in") \
     .option("startingOffsets", "earliest") \
     .option("maxOffsetsPerTrigger", "5") \
@@ -66,12 +75,11 @@ prepare_to_kafka_df = clean_df.select(
 query = prepare_to_kafka_df.writeStream \
     .trigger(processingTime='5 seconds') \
     .format("kafka") \
-    .option("kafka.bootstrap.servers", "77.81.230.104:9092") \
+    .option("kafka.bootstrap.servers", kafka_config['bootstrap_servers'][0]) \
     .option("topic", "oleksiy_spark_streaming_out") \
-    .option("kafka.security.protocol", "SASL_PLAINTEXT") \
-    .option("kafka.sasl.mechanism", "PLAIN") \
-    .option("kafka.sasl.jaas.config",
-            "org.apache.kafka.common.security.plain.PlainLoginModule required username='admin' password='VawEzo1ikLtrA8Ug8THa';") \
+    .option("kafka.security.protocol", kafka_config['security_protocol']) \
+    .option("kafka.sasl.mechanism", kafka_config['sasl_mechanism']) \
+    .option("kafka.sasl.jaas.config", jaas_config) \
     .option("checkpointLocation", "/tmp/checkpoints-3") \
     .start() \
     .awaitTermination()

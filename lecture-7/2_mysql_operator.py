@@ -1,15 +1,17 @@
-from airflow import DAG
 from datetime import datetime
-from airflow.sensors.sql import SqlSensor
-from airflow.operators.mysql_operator import MySqlOperator
-from airflow.operators.python import PythonOperator
-from airflow.utils.trigger_rule import TriggerRule as tr
-from airflow.utils.state import State
+# Airflow 3.x: DAG і TriggerRule — з Task SDK; SQL-оператор і сенсор — з провайдера common.sql
+# (MySqlOperator прибрано, замість нього SQLExecuteQueryOperator з MySQL-з'єднанням)
+from airflow.sdk import DAG, TriggerRule as tr
+from airflow.providers.common.sql.sensors.sql import SqlSensor
+from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
 
-# Функція для примусового встановлення статусу DAG як успішного
-def mark_dag_success(ti, **kwargs):
-    dag_run = kwargs['dag_run']
-    dag_run.set_state(State.SUCCESS)
+
+# Функція, яка фіксує в логах очікуваний сценарій: таблиці вже однакові
+def log_no_refresh_needed():
+    print("Кількість рядків у таблицях однакова — оновлення не потрібне.")
+
 
 # Аргументи за замовчуванням для DAG
 default_args = {
@@ -24,24 +26,24 @@ connection_name = "goit_mysql_db"
 with DAG(
         'working_with_mysql_db',
         default_args=default_args,
-        schedule_interval=None,  # DAG не має запланованого інтервалу виконання
+        schedule=None,  # DAG не має запланованого інтервалу виконання
         catchup=False,  # Вимкнути запуск пропущених задач
         tags=["oleksiy"]  # Теги для класифікації DAG
 ) as dag:
 
     # Завдання для створення схеми бази даних (якщо не існує)
-    create_schema = MySqlOperator(
+    create_schema = SQLExecuteQueryOperator(
         task_id='create_schema',
-        mysql_conn_id=connection_name,
+        conn_id=connection_name,
         sql="""
         CREATE DATABASE IF NOT EXISTS oleksiy;
         """
     )
 
     # Завдання для створення таблиці (якщо не існує)
-    create_table = MySqlOperator(
+    create_table = SQLExecuteQueryOperator(
         task_id='create_table',
-        mysql_conn_id=connection_name,
+        conn_id=connection_name,
         sql="""
         CREATE TABLE IF NOT EXISTS oleksiy.games (
         `edition` text,
@@ -78,25 +80,30 @@ with DAG(
     )
 
     # Завдання для оновлення даних у таблиці `oleksiy.games`
-    refresh_data = MySqlOperator(
+    refresh_data = SQLExecuteQueryOperator(
         task_id='refresh',
-        mysql_conn_id=connection_name,
+        conn_id=connection_name,
         sql="""
-            TRUNCATE oleksiy.games;  # Очищення таблиці
-            INSERT INTO oleksiy.games SELECT * FROM olympic_dataset.games;  # Вставка даних з іншої таблиці
+            TRUNCATE oleksiy.games;
+            INSERT INTO oleksiy.games SELECT * FROM olympic_dataset.games;
         """,
+        split_statements=True,  # Виконуємо два SQL-оператори по черзі
     )
 
-    # Завдання для примусового встановлення статусу DAG як успішного в разі невдачі
+    # Завдання, яке виконується, якщо сенсор завершився невдачею (таблиці однакові)
     mark_success_task = PythonOperator(
         task_id='mark_success',
         trigger_rule=tr.ONE_FAILED,  # Виконати, якщо хоча б одне попереднє завдання завершилося невдачею
-        python_callable=mark_dag_success,
-        provide_context=True,  # Надати контекст завдання у виклик функції
-        dag=dag,
+        python_callable=log_no_refresh_needed,
+    )
+
+    # Фінальне завдання: визначає підсумковий статус запуску DAG
+    end_task = EmptyOperator(
+        task_id='end',
+        trigger_rule=tr.ONE_SUCCESS,  # Виконати, якщо хоча б одна з гілок завершилася успішно
     )
 
     # Встановлення залежностей між завданнями
     create_schema >> create_table >> check_for_data >> refresh_data
     check_for_data >> mark_success_task
-  
+    [refresh_data, mark_success_task] >> end_task

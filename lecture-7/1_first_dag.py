@@ -1,6 +1,6 @@
-from airflow import DAG
-from airflow.operators.python import PythonOperator, BranchPythonOperator
-from airflow.utils.trigger_rule import TriggerRule as tr
+# Airflow 3.x: DAG і TriggerRule імпортуємо з Task SDK, Python-оператори — з провайдера standard
+from airflow.sdk import DAG, TriggerRule as tr
+from airflow.providers.standard.operators.python import PythonOperator, BranchPythonOperator
 from datetime import datetime
 import random
 
@@ -44,7 +44,11 @@ def cube_number(ti):
 # Функція для витягування даних з xcom та prints
 def final_function(ti):
     original_number = ti.xcom_pull(task_ids='generate_number')
-    math_result = ti.xcom_pull(key='math_result')
+    # В Airflow 3 xcom_pull без task_ids читає лише з поточного завдання,
+    # тому явно вказуємо, з якої гілки брати результат
+    square_result = ti.xcom_pull(task_ids='square_task', key='math_result')
+    cube_result = ti.xcom_pull(task_ids='cube_task', key='math_result')
+    math_result = square_result if square_result is not None else cube_result
 
     print(f"Original value {original_number}, math_result {math_result}")
 
@@ -58,7 +62,7 @@ default_args = {
 with DAG(
         'even_or_odd_square_or_cube',
         default_args=default_args,
-        schedule_interval='*/10 * * * *',
+        schedule='*/10 * * * *',  # в Airflow 3 параметр schedule_interval прибрано
         catchup=False,
         tags=["oleksiy"]
 ) as dag:
