@@ -12,7 +12,7 @@ SPARK_VERSION = "4.1.2"
 os.environ[
     'PYSPARK_SUBMIT_ARGS'] = f'--packages org.apache.spark:spark-sql-kafka-0-10_2.13:{SPARK_VERSION} pyspark-shell'
 
-# Параметри підключення беремо з configs.py (див. configs.example.py), а не прописуємо в коді
+# Параметри підключення беремо з configs.py (як у прикладах теми 5), а не прописуємо в коді
 jaas_config = (
     'org.apache.kafka.common.security.plain.PlainLoginModule required '
     f'username="{kafka_config["username"]}" password="{kafka_config["password"]}";'
