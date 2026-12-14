@@ -1,9 +1,17 @@
 from datetime import datetime
-# Airflow 3.x: DAG — з Task SDK; SQL-оператор і сенсор — з провайдера common.sql
+# Airflow 3.x: DAG і TriggerRule — з Task SDK; SQL-оператор і сенсор — з провайдера common.sql
 # (MySqlOperator прибрано, замість нього SQLExecuteQueryOperator з MySQL-з'єднанням)
-from airflow.sdk import DAG
-from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.sdk import DAG, TriggerRule as tr
 from airflow.providers.common.sql.sensors.sql import SqlSensor
+from airflow.providers.common.sql.operators.sql import SQLExecuteQueryOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+
+
+# Функція, яка фіксує в логах очікуваний сценарій: таблиці вже однакові
+def log_no_refresh_needed():
+    print("Кількість рядків у таблицях однакова — оновлення не потрібне.")
+
 
 # Аргументи за замовчуванням для DAG
 default_args = {
@@ -69,11 +77,6 @@ with DAG(
         mode='poke',  # Режим перевірки: періодична перевірка умови
         poke_interval=5,  # Перевірка кожні 5 секунд
         timeout=6,  # Тайм-аут після 6 секунд (1 повторна перевірка)
-        # Якщо кількість рядків однакова, сенсор не дочекається умови.
-        # soft_fail=True позначає його як skipped (а не failed), тож refresh теж пропускається,
-        # а запуск DAG завершується успішно. В Airflow 3 задачі не мають прямого доступу
-        # до бази метаданих, тому старий підхід із dag_run.set_state() більше не працює.
-        soft_fail=True,
     )
 
     # Завдання для оновлення даних у таблиці `oleksiy.games`
@@ -81,12 +84,26 @@ with DAG(
         task_id='refresh',
         conn_id=connection_name,
         sql="""
-            TRUNCATE oleksiy.games;  -- Очищення таблиці
-            INSERT INTO oleksiy.games SELECT * FROM olympic_dataset.games;  -- Вставка даних з іншої таблиці
+            TRUNCATE oleksiy.games;
+            INSERT INTO oleksiy.games SELECT * FROM olympic_dataset.games;
         """,
         split_statements=True,  # Виконуємо два SQL-оператори по черзі
     )
 
+    # Завдання, яке виконується, якщо сенсор завершився невдачею (таблиці однакові)
+    mark_success_task = PythonOperator(
+        task_id='mark_success',
+        trigger_rule=tr.ONE_FAILED,  # Виконати, якщо хоча б одне попереднє завдання завершилося невдачею
+        python_callable=log_no_refresh_needed,
+    )
+
+    # Фінальне завдання: визначає підсумковий статус запуску DAG
+    end_task = EmptyOperator(
+        task_id='end',
+        trigger_rule=tr.ONE_SUCCESS,  # Виконати, якщо хоча б одна з гілок завершилася успішно
+    )
+
     # Встановлення залежностей між завданнями
     create_schema >> create_table >> check_for_data >> refresh_data
-  
+    check_for_data >> mark_success_task
+    [refresh_data, mark_success_task] >> end_task
