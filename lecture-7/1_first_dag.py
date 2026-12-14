@@ -1,5 +1,6 @@
-from airflow import DAG
-from airflow.operators.python import PythonOperator, BranchPythonOperator
+# Airflow 3.x: DAG імпортуємо з Task SDK, Python-оператори — з провайдера standard
+from airflow.sdk import DAG
+from airflow.providers.standard.operators.python import PythonOperator, BranchPythonOperator
 from airflow.utils.trigger_rule import TriggerRule as tr
 from datetime import datetime
 import random
@@ -58,7 +59,7 @@ default_args = {
 with DAG(
         'even_or_odd_square_or_cube',
         default_args=default_args,
-        schedule_interval='*/10 * * * *',
+        schedule='*/10 * * * *',  # в Airflow 3 параметр schedule_interval прибрано
         catchup=False,
         tags=["oleksiy"]
 ) as dag:
